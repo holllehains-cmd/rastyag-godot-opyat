@@ -31,19 +31,28 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          packages: |
-            platform-tools
-            platforms;android-34
-            build-tools;34.0.0
-
-      - name: Accept Android SDK licenses
+      - name: Setup Android SDK & Build Tools
         run: |
           set -euo pipefail
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" --licenses > /dev/null || true
+
+          SDK_ROOT="/usr/local/lib/android/sdk"
+          mkdir -p "$SDK_ROOT/cmdline-tools"
+
+          if [ ! -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-12266719_latest.zip -o /tmp/cmdtools.zip
+            unzip -o -q /tmp/cmdtools.zip -d /tmp/cmdtools_extract
+            rm -rf "$SDK_ROOT/cmdline-tools/latest"
+            mv /tmp/cmdtools_extract/cmdline-tools "$SDK_ROOT/cmdline-tools/latest"
+          fi
+
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          chmod +x "$SDKMANAGER"
+
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0"
 
       - name: Compile Java to DEX
         env:
@@ -52,16 +61,15 @@ jobs:
         run: |
           set -euo pipefail
 
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          ANDROID_JAR="$(find "$SDK_ROOT/platforms" -name "android.jar" -type f | sort -V | tail -n 1)"
-          D8_BIN="$(find "$SDK_ROOT/build-tools" -name "d8" -type f | sort -V | tail -n 1)"
+          SDK_ROOT="/usr/local/lib/android/sdk"
+          ANDROID_JAR="$SDK_ROOT/platforms/android-34/android.jar"
+          D8_BIN="$SDK_ROOT/build-tools/34.0.0/d8"
 
-          if [ -z "$ANDROID_JAR" ] || [ -z "$D8_BIN" ]; then
-            echo "Не найден android.jar или d8 в $SDK_ROOT"
+          if [ ! -f "$ANDROID_JAR" ] || [ ! -x "$D8_BIN" ]; then
+            echo "Не найден android.jar или d8: $ANDROID_JAR / $D8_BIN"
             exit 1
           fi
 
-          chmod +x "$D8_BIN"
           rm -rf build/classes build/dex_tmp build/out
           mkdir -p build/classes build/dex_tmp build/out
 
