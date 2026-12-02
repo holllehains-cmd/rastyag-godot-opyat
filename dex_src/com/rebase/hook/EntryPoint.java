@@ -10,6 +10,7 @@ import android.os.Looper;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.FrameLayout;
@@ -23,7 +24,9 @@ public final class EntryPoint {
     private static final Handler UI = new Handler(Looper.getMainLooper());
     public static volatile float stretchX = 1.0f;
     private static boolean initialized = false;
-    private static boolean minimized = false;
+    private static boolean menuOpen = false;
+    private static float bubbleX = 24f;
+    private static float bubbleY = 120f;
     private static WeakReference<Activity> activeActivity = new WeakReference<>(null);
 
     public static void onActivityCreate(final Activity activity) {
@@ -80,48 +83,47 @@ public final class EntryPoint {
                 }
                 final ViewGroup contentGroup = (ViewGroup) contentView;
 
-                final LinearLayout panel = new LinearLayout(act);
-                panel.setOrientation(LinearLayout.VERTICAL);
-                panel.setPadding(24, 18, 24, 18);
+                final int touchSlop = ViewConfiguration.get(act).getScaledTouchSlop();
 
-                GradientDrawable bg = new GradientDrawable();
-                bg.setColor(Color.parseColor("#D9141820"));
-                bg.setCornerRadius(18f);
-                bg.setStroke(2, Color.parseColor("#33FFFFFF"));
-                panel.setBackground(bg);
+                // Перемещаемая кнопка открытия/закрытия меню
+                final Button floatingBtn = new Button(act);
+                floatingBtn.setText("Меню");
+                floatingBtn.setTextSize(12f);
+                floatingBtn.setTextColor(Color.WHITE);
+                floatingBtn.setAllCaps(false);
+                floatingBtn.setMinimumWidth(0);
+                floatingBtn.setMinimumHeight(0);
+                floatingBtn.setPadding(24, 14, 24, 14);
 
-                LinearLayout header = new LinearLayout(act);
-                header.setOrientation(LinearLayout.HORIZONTAL);
-                header.setGravity(Gravity.CENTER_VERTICAL);
+                GradientDrawable btnBg = new GradientDrawable();
+                btnBg.setColor(Color.parseColor("#E61E2430"));
+                btnBg.setCornerRadius(24f);
+                btnBg.setStroke(2, Color.parseColor("#66FFFFFF"));
+                floatingBtn.setBackground(btnBg);
+
+                // Панель ползунка растяга (открывается/закрывается тапом по кнопке)
+                final LinearLayout menuPanel = new LinearLayout(act);
+                menuPanel.setOrientation(LinearLayout.VERTICAL);
+                menuPanel.setPadding(24, 18, 24, 18);
+                menuPanel.setVisibility(menuOpen ? View.VISIBLE : View.GONE);
+
+                GradientDrawable panelBg = new GradientDrawable();
+                panelBg.setColor(Color.parseColor("#E6141820"));
+                panelBg.setCornerRadius(18f);
+                panelBg.setStroke(2, Color.parseColor("#33FFFFFF"));
+                menuPanel.setBackground(panelBg);
 
                 final TextView title = new TextView(act);
                 title.setTextColor(Color.WHITE);
                 title.setTextSize(13f);
                 title.setText(String.format(Locale.US, "Растяг X: %.2fx", stretchX));
 
-                final Button toggleBtn = new Button(act);
-                toggleBtn.setText(minimized ? "Меню" : "Скрыть");
-                toggleBtn.setTextSize(11f);
-                toggleBtn.setTextColor(Color.WHITE);
-                toggleBtn.setBackgroundColor(Color.parseColor("#33FFFFFF"));
-                toggleBtn.setAllCaps(false);
-                toggleBtn.setMinimumWidth(0);
-                toggleBtn.setMinimumHeight(0);
-                toggleBtn.setPadding(14, 6, 14, 6);
-
-                LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
-                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                header.addView(title, titleLp);
-                header.addView(toggleBtn);
-
-                final LinearLayout body = new LinearLayout(act);
-                body.setOrientation(LinearLayout.VERTICAL);
-                body.setPadding(0, 12, 0, 0);
-                body.setVisibility(minimized ? View.GONE : View.VISIBLE);
-
                 final SeekBar seekBar = new SeekBar(act);
                 seekBar.setMax(100);
                 seekBar.setProgress(Math.max(0, Math.min(100, Math.round((stretchX - 1.0f) * 100f))));
+                LinearLayout.LayoutParams seekLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                seekLp.topMargin = 10;
 
                 final Button resetBtn = new Button(act);
                 resetBtn.setText("Сброс (1.00x)");
@@ -132,29 +134,61 @@ public final class EntryPoint {
                 resetBtn.setMinimumWidth(0);
                 resetBtn.setMinimumHeight(0);
                 resetBtn.setPadding(14, 8, 14, 8);
+                LinearLayout.LayoutParams resetLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                resetLp.topMargin = 10;
 
-                SeekBar.OnSeekBarChangeListener listener = new SeekBar.OnSeekBarChangeListener() {
+                menuPanel.addView(title);
+                menuPanel.addView(seekBar, seekLp);
+                menuPanel.addView(resetBtn, resetLp);
+
+                final Runnable applyGameMenuCenterScale = new Runnable() {
                     @Override
-                    public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
-                        float factor = 1.0f + (progress / 100.0f);
-                        stretchX = factor;
-                        title.setText(String.format(Locale.US, "Растяг X: %.2fx", factor));
-
+                    public void run() {
                         Activity cur = activeActivity.get();
-                        if (cur != null && !cur.isFinishing() && !cur.isDestroyed()) {
-                            View c = cur.findViewById(android.R.id.content);
-                            if (c != null) {
-                                c.setPivotX(0f);
-                                c.setPivotY(0f);
-                                c.setScaleX(factor);
+                        if (cur == null || cur.isFinishing() || cur.isDestroyed()) return;
+                        View c = cur.findViewById(android.R.id.content);
+                        if (!(c instanceof ViewGroup)) return;
+                        ViewGroup group = (ViewGroup) c;
+
+                        for (int i = 0; i < group.getChildCount(); i++) {
+                            View child = group.getChildAt(i);
+                            if (child == floatingBtn || child == menuPanel) continue;
+                            if (child.getWidth() > 0 && child.getHeight() > 0) {
+                                child.setPivotX(child.getWidth() * 0.5f);
+                                child.setPivotY(child.getHeight() * 0.5f);
+                                child.setScaleX(stretchX);
                             }
                         }
+                    }
+                };
 
-                        float uiScale = 1.0f + (factor - 1.0f) * 0.25f;
-                        panel.setPivotX(0f);
-                        panel.setPivotY(0f);
-                        panel.setScaleX(uiScale / factor);
-                        panel.setScaleY(uiScale);
+                final Runnable syncMenuPosition = new Runnable() {
+                    @Override
+                    public void run() {
+                        float panelX = bubbleX;
+                        float panelY = bubbleY + floatingBtn.getHeight() + 10f;
+                        int parentW = contentGroup.getWidth();
+                        int parentH = contentGroup.getHeight();
+                        if (parentW > 0 && menuPanel.getWidth() > 0) {
+                            panelX = Math.max(8f, Math.min(panelX, parentW - menuPanel.getWidth() - 8f));
+                        }
+                        if (parentH > 0 && menuPanel.getHeight() > 0) {
+                            if (panelY + menuPanel.getHeight() > parentH - 8f) {
+                                panelY = Math.max(8f, bubbleY - menuPanel.getHeight() - 10f);
+                            }
+                        }
+                        menuPanel.setTranslationX(panelX);
+                        menuPanel.setTranslationY(panelY);
+                    }
+                };
+
+                seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                    @Override
+                    public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                        stretchX = 1.0f + (progress / 100.0f);
+                        title.setText(String.format(Locale.US, "Растяг X: %.2fx", stretchX));
+                        applyGameMenuCenterScale.run();
                     }
 
                     @Override
@@ -162,9 +196,7 @@ public final class EntryPoint {
 
                     @Override
                     public void onStopTrackingTouch(SeekBar bar) {}
-                };
-
-                seekBar.setOnSeekBarChangeListener(listener);
+                });
 
                 resetBtn.setOnClickListener(new View.OnClickListener() {
                     @Override
@@ -173,61 +205,85 @@ public final class EntryPoint {
                     }
                 });
 
-                toggleBtn.setOnClickListener(new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        minimized = !minimized;
-                        body.setVisibility(minimized ? View.GONE : View.VISIBLE);
-                        toggleBtn.setText(minimized ? "Меню" : "Скрыть");
-                    }
-                });
-
-                header.setOnTouchListener(new View.OnTouchListener() {
+                floatingBtn.setOnTouchListener(new View.OnTouchListener() {
+                    private float downRawX;
+                    private float downRawY;
                     private float lastRawX;
                     private float lastRawY;
-                    private boolean dragging = false;
+                    private boolean moved = false;
 
                     @Override
                     public boolean onTouch(View v, MotionEvent event) {
                         switch (event.getActionMasked()) {
                             case MotionEvent.ACTION_DOWN:
-                                lastRawX = event.getRawX();
-                                lastRawY = event.getRawY();
-                                dragging = true;
+                                downRawX = lastRawX = event.getRawX();
+                                downRawY = lastRawY = event.getRawY();
+                                moved = false;
                                 return true;
-                            case MotionEvent.ACTION_MOVE:
-                                if (!dragging) return false;
+
+                            case MotionEvent.ACTION_MOVE: {
                                 float dx = event.getRawX() - lastRawX;
                                 float dy = event.getRawY() - lastRawY;
                                 lastRawX = event.getRawX();
                                 lastRawY = event.getRawY();
 
-                                panel.setTranslationX(Math.max(0f, panel.getTranslationX() + dx));
-                                panel.setTranslationY(Math.max(0f, panel.getTranslationY() + dy));
+                                if (Math.hypot(event.getRawX() - downRawX, event.getRawY() - downRawY) > touchSlop) {
+                                    moved = true;
+                                }
+
+                                float maxX = Math.max(0f, contentGroup.getWidth() - v.getWidth());
+                                float maxY = Math.max(0f, contentGroup.getHeight() - v.getHeight());
+                                bubbleX = Math.max(0f, Math.min(maxX, v.getTranslationX() + dx));
+                                bubbleY = Math.max(0f, Math.min(maxY, v.getTranslationY() + dy));
+
+                                v.setTranslationX(bubbleX);
+                                v.setTranslationY(bubbleY);
+                                if (menuOpen) {
+                                    syncMenuPosition.run();
+                                }
                                 return true;
+                            }
+
                             case MotionEvent.ACTION_UP:
-                            case MotionEvent.ACTION_CANCEL:
-                                dragging = false;
+                                if (!moved) {
+                                    menuOpen = !menuOpen;
+                                    menuPanel.setVisibility(menuOpen ? View.VISIBLE : View.GONE);
+                                    if (menuOpen) {
+                                        menuPanel.post(syncMenuPosition);
+                                    }
+                                }
                                 return true;
+
+                            case MotionEvent.ACTION_CANCEL:
+                                return true;
+
                             default:
                                 return false;
                         }
                     }
                 });
 
-                body.addView(seekBar);
-                body.addView(resetBtn);
-
-                panel.addView(header);
-                panel.addView(body);
-
-                FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams menuLp = new FrameLayout.LayoutParams(
                         440, ViewGroup.LayoutParams.WRAP_CONTENT);
-                lp.gravity = Gravity.TOP | Gravity.START;
-                lp.leftMargin = 24;
-                lp.topMargin = 48;
+                menuLp.gravity = Gravity.TOP | Gravity.START;
+                contentGroup.addView(menuPanel, menuLp);
 
-                contentGroup.addView(panel, lp);
+                FrameLayout.LayoutParams btnLp = new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                btnLp.gravity = Gravity.TOP | Gravity.START;
+                contentGroup.addView(floatingBtn, btnLp);
+
+                floatingBtn.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        floatingBtn.setTranslationX(bubbleX);
+                        floatingBtn.setTranslationY(bubbleY);
+                        applyGameMenuCenterScale.run();
+                        if (menuOpen) {
+                            syncMenuPosition.run();
+                        }
+                    }
+                });
             }
         });
     }
