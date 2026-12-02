@@ -35,15 +35,13 @@ jobs:
         run: |
           set -euo pipefail
 
-          SDK_ROOT="/usr/local/lib/android/sdk"
+          SDK_ROOT="/tmp/android-sdk"
           mkdir -p "$SDK_ROOT/cmdline-tools"
 
-          if [ ! -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
-            curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-12266719_latest.zip -o /tmp/cmdtools.zip
-            unzip -o -q /tmp/cmdtools.zip -d /tmp/cmdtools_extract
-            rm -rf "$SDK_ROOT/cmdline-tools/latest"
-            mv /tmp/cmdtools_extract/cmdline-tools "$SDK_ROOT/cmdline-tools/latest"
-          fi
+          curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-12266719_latest.zip -o /tmp/cmdtools.zip
+          unzip -o -q /tmp/cmdtools.zip -d /tmp/cmdtools_extract
+          rm -rf "$SDK_ROOT/cmdline-tools/latest"
+          mv /tmp/cmdtools_extract/cmdline-tools "$SDK_ROOT/cmdline-tools/latest"
 
           SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           chmod +x "$SDKMANAGER"
@@ -61,7 +59,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          SDK_ROOT="/usr/local/lib/android/sdk"
+          SDK_ROOT="/tmp/android-sdk"
           ANDROID_JAR="$SDK_ROOT/platforms/android-34/android.jar"
           D8_BIN="$SDK_ROOT/build-tools/34.0.0/d8"
 
