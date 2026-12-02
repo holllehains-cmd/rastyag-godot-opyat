@@ -12,6 +12,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -85,7 +86,6 @@ public final class EntryPoint {
 
                 final int touchSlop = ViewConfiguration.get(act).getScaledTouchSlop();
 
-                // Перемещаемая кнопка открытия/закрытия меню
                 final Button floatingBtn = new Button(act);
                 floatingBtn.setText("Меню");
                 floatingBtn.setTextSize(12f);
@@ -101,7 +101,6 @@ public final class EntryPoint {
                 btnBg.setStroke(2, Color.parseColor("#66FFFFFF"));
                 floatingBtn.setBackground(btnBg);
 
-                // Панель ползунка растяга (открывается/закрывается тапом по кнопке)
                 final LinearLayout menuPanel = new LinearLayout(act);
                 menuPanel.setOrientation(LinearLayout.VERTICAL);
                 menuPanel.setPadding(24, 18, 24, 18);
@@ -119,8 +118,8 @@ public final class EntryPoint {
                 title.setText(String.format(Locale.US, "Растяг X: %.2fx", stretchX));
 
                 final SeekBar seekBar = new SeekBar(act);
-                seekBar.setMax(100);
-                seekBar.setProgress(Math.max(0, Math.min(100, Math.round((stretchX - 1.0f) * 100f))));
+                seekBar.setMax(150);
+                seekBar.setProgress(Math.max(0, Math.min(150, Math.round((stretchX - 1.0f) * 100f))));
                 LinearLayout.LayoutParams seekLp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 seekLp.topMargin = 10;
@@ -142,53 +141,69 @@ public final class EntryPoint {
                 menuPanel.addView(seekBar, seekLp);
                 menuPanel.addView(resetBtn, resetLp);
 
-                final Runnable applyGameMenuCenterScale = new Runnable() {
+                final Runnable applyLayoutAndScale = new Runnable() {
                     @Override
                     public void run() {
-                        Activity cur = activeActivity.get();
-                        if (cur == null || cur.isFinishing() || cur.isDestroyed()) return;
-                        View c = cur.findViewById(android.R.id.content);
-                        if (!(c instanceof ViewGroup)) return;
-                        ViewGroup group = (ViewGroup) c;
+                        int cw = contentGroup.getWidth();
+                        int ch = contentGroup.getHeight();
+                        if (cw > 0 && ch > 0) {
+                            contentGroup.setPivotX(cw * 0.5f);
+                            contentGroup.setPivotY(ch * 0.5f);
+                            contentGroup.setScaleX(stretchX);
+                        }
 
-                        for (int i = 0; i < group.getChildCount(); i++) {
-                            View child = group.getChildAt(i);
-                            if (child == floatingBtn || child == menuPanel) continue;
-                            if (child.getWidth() > 0 && child.getHeight() > 0) {
-                                child.setPivotX(child.getWidth() * 0.5f);
-                                child.setPivotY(child.getHeight() * 0.5f);
-                                child.setScaleX(stretchX);
+                        float invScale = stretchX != 0f ? (1.0f / stretchX) : 1.0f;
+
+                        if (floatingBtn.getWidth() > 0 && floatingBtn.getHeight() > 0) {
+                            floatingBtn.setPivotX(0f);
+                            floatingBtn.setPivotY(floatingBtn.getHeight() * 0.5f);
+                            floatingBtn.setScaleX(invScale);
+                        }
+
+                        float scaledBtnW = floatingBtn.getWidth() * invScale;
+                        if (cw > 0 && scaledBtnW > 0f) {
+                            bubbleX = Math.max(0f, Math.min(cw - scaledBtnW, bubbleX));
+                        }
+                        if (ch > 0 && floatingBtn.getHeight() > 0) {
+                            bubbleY = Math.max(0f, Math.min(ch - floatingBtn.getHeight(), bubbleY));
+                        }
+                        floatingBtn.setTranslationX(bubbleX);
+                        floatingBtn.setTranslationY(bubbleY);
+
+                        if (menuPanel.getWidth() > 0 && menuPanel.getHeight() > 0) {
+                            menuPanel.setPivotX(0f);
+                            menuPanel.setPivotY(0f);
+                            menuPanel.setScaleX(invScale);
+
+                            float scaledPanelW = menuPanel.getWidth() * invScale;
+                            float panelX = bubbleX;
+                            float panelY = bubbleY + floatingBtn.getHeight() + 10f;
+
+                            if (cw > 0) {
+                                panelX = Math.max(8f, Math.min(panelX, cw - scaledPanelW - 8f));
                             }
-                        }
-                    }
-                };
-
-                final Runnable syncMenuPosition = new Runnable() {
-                    @Override
-                    public void run() {
-                        float panelX = bubbleX;
-                        float panelY = bubbleY + floatingBtn.getHeight() + 10f;
-                        int parentW = contentGroup.getWidth();
-                        int parentH = contentGroup.getHeight();
-                        if (parentW > 0 && menuPanel.getWidth() > 0) {
-                            panelX = Math.max(8f, Math.min(panelX, parentW - menuPanel.getWidth() - 8f));
-                        }
-                        if (parentH > 0 && menuPanel.getHeight() > 0) {
-                            if (panelY + menuPanel.getHeight() > parentH - 8f) {
+                            if (ch > 0 && panelY + menuPanel.getHeight() > ch - 8f) {
                                 panelY = Math.max(8f, bubbleY - menuPanel.getHeight() - 10f);
                             }
+                            menuPanel.setTranslationX(panelX);
+                            menuPanel.setTranslationY(panelY);
                         }
-                        menuPanel.setTranslationX(panelX);
-                        menuPanel.setTranslationY(panelY);
                     }
                 };
+
+                contentGroup.getViewTreeObserver().addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
+                    @Override
+                    public void onGlobalLayout() {
+                        applyLayoutAndScale.run();
+                    }
+                });
 
                 seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
                     @Override
                     public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
                         stretchX = 1.0f + (progress / 100.0f);
                         title.setText(String.format(Locale.US, "Растяг X: %.2fx", stretchX));
-                        applyGameMenuCenterScale.run();
+                        applyLayoutAndScale.run();
                     }
 
                     @Override
@@ -222,7 +237,7 @@ public final class EntryPoint {
                                 return true;
 
                             case MotionEvent.ACTION_MOVE: {
-                                float dx = event.getRawX() - lastRawX;
+                                float dx = (event.getRawX() - lastRawX) / stretchX;
                                 float dy = event.getRawY() - lastRawY;
                                 lastRawX = event.getRawX();
                                 lastRawY = event.getRawY();
@@ -231,16 +246,13 @@ public final class EntryPoint {
                                     moved = true;
                                 }
 
-                                float maxX = Math.max(0f, contentGroup.getWidth() - v.getWidth());
+                                float invScale = stretchX != 0f ? (1.0f / stretchX) : 1.0f;
+                                float maxX = Math.max(0f, contentGroup.getWidth() - v.getWidth() * invScale);
                                 float maxY = Math.max(0f, contentGroup.getHeight() - v.getHeight());
                                 bubbleX = Math.max(0f, Math.min(maxX, v.getTranslationX() + dx));
                                 bubbleY = Math.max(0f, Math.min(maxY, v.getTranslationY() + dy));
 
-                                v.setTranslationX(bubbleX);
-                                v.setTranslationY(bubbleY);
-                                if (menuOpen) {
-                                    syncMenuPosition.run();
-                                }
+                                applyLayoutAndScale.run();
                                 return true;
                             }
 
@@ -249,7 +261,7 @@ public final class EntryPoint {
                                     menuOpen = !menuOpen;
                                     menuPanel.setVisibility(menuOpen ? View.VISIBLE : View.GONE);
                                     if (menuOpen) {
-                                        menuPanel.post(syncMenuPosition);
+                                        menuPanel.post(applyLayoutAndScale);
                                     }
                                 }
                                 return true;
@@ -273,17 +285,7 @@ public final class EntryPoint {
                 btnLp.gravity = Gravity.TOP | Gravity.START;
                 contentGroup.addView(floatingBtn, btnLp);
 
-                floatingBtn.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        floatingBtn.setTranslationX(bubbleX);
-                        floatingBtn.setTranslationY(bubbleY);
-                        applyGameMenuCenterScale.run();
-                        if (menuOpen) {
-                            syncMenuPosition.run();
-                        }
-                    }
-                });
+                floatingBtn.post(applyLayoutAndScale);
             }
         });
     }
