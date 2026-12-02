@@ -7,48 +7,70 @@ on:
   workflow_dispatch:
     inputs:
       dex_name:
-        description: "DEX file name"
+        description: "Имя выходного DEX-файла"
         required: true
         default: "classes2.dex"
       min_api:
-        description: "Android minSdkVersion"
+        description: "Минимальный Android API"
         required: true
         default: "21"
 
+permissions:
+  contents: read
+
 jobs:
-  build:
+  build-dex:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
-      - uses: android-actions/setup-android@v3
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
 
-      - name: Compile DEX
+      - name: Compile Java to DEX
         run: |
-          set -e
-          SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          ANDROID_JAR=$(find "$SDK_DIR/platforms" -name "android.jar" | sort -V | tail -n 1)
-          D8=$(find "$SDK_DIR/build-tools" -name "d8" -type f | sort -V | tail -n 1)
-          test -n "$ANDROID_JAR"
-          test -n "$D8"
-          chmod +x "$D8"
+          set -euo pipefail
 
-          rm -rf build/classes build/out
-          mkdir -p build/classes build/out
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          ANDROID_JAR="$(find "$SDK_ROOT/platforms" -name "android.jar" -type f | sort -V | tail -n 1)"
+          D8_BIN="$(find "$SDK_ROOT/build-tools" -name "d8" -type f | sort -V | tail -n 1)"
 
-          javac -encoding UTF-8 -source 1.8 -target 1.8 -cp "$ANDROID_JAR" -d build/classes dex_src/com/rebase/hook/EntryPoint.java
-          "$D8" --min-api "${{ inputs.min_api || '21' }}" --output build/out build/classes/com/rebase/hook/*.class
-          DEX_OUT="${{ inputs.dex_name || 'classes2.dex' }}"
-          mv -f build/out/classes.dex "build/out/${DEX_OUT}"
-          ls -lh build/out/
+          if [ -z "$ANDROID_JAR" ] \vert{}\vert{} [ -z "$D8_BIN" ]; then
+            echo "Не найден android.jar или d8 в $SDK_ROOT"
+            exit 1
+          fi
 
-      - uses: actions/upload-artifact@v4
+          chmod +x "$D8_BIN"
+          rm -rf build/classes build/dex_tmp build/out
+          mkdir -p build/classes build/dex_tmp build/out
+
+          javac \
+            -encoding UTF-8 \
+            -source 1.8 \
+            -target 1.8 \
+            -cp "$ANDROID_JAR" \
+            -d build/classes \
+            dex_src/com/rebase/hook/EntryPoint.java
+
+          "$D8_BIN" \
+            --min-api "${{ inputs.min_api || '21' }}" \
+            --output build/dex_tmp \
+            $(find build/classes -name "*.class" -type f | sort)
+
+          OUT_NAME="${{ inputs.dex_name || 'classes2.dex' }}"
+          cp -f build/dex_tmp/classes.dex "build/out/${OUT_NAME}"
+          ls -lh "build/out/${OUT_NAME}"
+
+      - name: Upload DEX artifact
+        uses: actions/upload-artifact@v4
         with:
           name: dex-out
           path: build/out/*.dex
-          
+          if-no-files-found: error
