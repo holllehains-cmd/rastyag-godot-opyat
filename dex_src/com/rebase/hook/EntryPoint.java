@@ -1,8 +1,10 @@
 package com.rebase.hook;
 
 import android.app.Activity;
+import android.app.Application;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
@@ -14,6 +16,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import java.lang.ref.WeakReference;
 import java.util.Locale;
 
 public final class EntryPoint {
@@ -21,21 +24,63 @@ public final class EntryPoint {
     public static volatile float stretchX = 1.0f;
     private static boolean initialized = false;
     private static boolean minimized = false;
+    private static WeakReference<Activity> activeActivity = new WeakReference<>(null);
 
     public static void onActivityCreate(final Activity activity) {
-        if (activity == null || initialized) return;
+        if (activity == null) return;
+        activeActivity = new WeakReference<>(activity);
+
+        if (initialized) return;
         initialized = true;
+
+        activity.getApplication().registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
+            @Override
+            public void onActivityCreated(Activity a, Bundle savedInstanceState) {}
+
+            @Override
+            public void onActivityStarted(Activity a) {}
+
+            @Override
+            public void onActivityResumed(Activity a) {
+                activeActivity = new WeakReference<>(a);
+            }
+
+            @Override
+            public void onActivityPaused(Activity a) {}
+
+            @Override
+            public void onActivityStopped(Activity a) {}
+
+            @Override
+            public void onActivitySaveInstanceState(Activity a, Bundle outState) {}
+
+            @Override
+            public void onActivityDestroyed(Activity a) {
+                if (a == activity) {
+                    initialized = false;
+                    activeActivity.clear();
+                    a.getApplication().unregisterActivityLifecycleCallbacks(this);
+                }
+            }
+        });
 
         UI.post(new Runnable() {
             @Override
             public void run() {
-                if (activity.isFinishing() || activity.isDestroyed()) return;
+                Activity act = activeActivity.get();
+                if (act == null || act.isFinishing() || act.isDestroyed()) {
+                    initialized = false;
+                    return;
+                }
 
-                View decor = activity.getWindow().getDecorView();
-                if (!(decor instanceof ViewGroup)) return;
-                final ViewGroup root = (ViewGroup) decor;
+                View contentView = act.findViewById(android.R.id.content);
+                if (!(contentView instanceof ViewGroup)) {
+                    initialized = false;
+                    return;
+                }
+                final ViewGroup contentGroup = (ViewGroup) contentView;
 
-                final LinearLayout panel = new LinearLayout(activity);
+                final LinearLayout panel = new LinearLayout(act);
                 panel.setOrientation(LinearLayout.VERTICAL);
                 panel.setPadding(24, 18, 24, 18);
 
@@ -45,17 +90,17 @@ public final class EntryPoint {
                 bg.setStroke(2, Color.parseColor("#33FFFFFF"));
                 panel.setBackground(bg);
 
-                LinearLayout header = new LinearLayout(activity);
+                LinearLayout header = new LinearLayout(act);
                 header.setOrientation(LinearLayout.HORIZONTAL);
                 header.setGravity(Gravity.CENTER_VERTICAL);
 
-                final TextView title = new TextView(activity);
+                final TextView title = new TextView(act);
                 title.setTextColor(Color.WHITE);
                 title.setTextSize(13f);
-                title.setText("Растяг X: 1.00x");
+                title.setText(String.format(Locale.US, "Растяг X: %.2fx", stretchX));
 
-                final Button toggleBtn = new Button(activity);
-                toggleBtn.setText("Скрыть");
+                final Button toggleBtn = new Button(act);
+                toggleBtn.setText(minimized ? "Меню" : "Скрыть");
                 toggleBtn.setTextSize(11f);
                 toggleBtn.setTextColor(Color.WHITE);
                 toggleBtn.setBackgroundColor(Color.parseColor("#33FFFFFF"));
@@ -69,15 +114,16 @@ public final class EntryPoint {
                 header.addView(title, titleLp);
                 header.addView(toggleBtn);
 
-                final LinearLayout body = new LinearLayout(activity);
+                final LinearLayout body = new LinearLayout(act);
                 body.setOrientation(LinearLayout.VERTICAL);
                 body.setPadding(0, 12, 0, 0);
+                body.setVisibility(minimized ? View.GONE : View.VISIBLE);
 
-                final SeekBar seekBar = new SeekBar(activity);
+                final SeekBar seekBar = new SeekBar(act);
                 seekBar.setMax(100);
-                seekBar.setProgress(0);
+                seekBar.setProgress(Math.max(0, Math.min(100, Math.round((stretchX - 1.0f) * 100f))));
 
-                final Button resetBtn = new Button(activity);
+                final Button resetBtn = new Button(act);
                 resetBtn.setText("Сброс (1.00x)");
                 resetBtn.setTextSize(11f);
                 resetBtn.setTextColor(Color.WHITE);
@@ -94,11 +140,14 @@ public final class EntryPoint {
                         stretchX = factor;
                         title.setText(String.format(Locale.US, "Растяг X: %.2fx", factor));
 
-                        View content = activity.findViewById(android.R.id.content);
-                        if (content != null) {
-                            content.setPivotX(0f);
-                            content.setPivotY(0f);
-                            content.setScaleX(factor);
+                        Activity cur = activeActivity.get();
+                        if (cur != null && !cur.isFinishing() && !cur.isDestroyed()) {
+                            View c = cur.findViewById(android.R.id.content);
+                            if (c != null) {
+                                c.setPivotX(0f);
+                                c.setPivotY(0f);
+                                c.setScaleX(factor);
+                            }
                         }
 
                         float uiScale = 1.0f + (factor - 1.0f) * 0.25f;
@@ -133,12 +182,6 @@ public final class EntryPoint {
                     }
                 });
 
-                final FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                        440, ViewGroup.LayoutParams.WRAP_CONTENT);
-                lp.gravity = Gravity.TOP | Gravity.START;
-                lp.leftMargin = 24;
-                lp.topMargin = 48;
-
                 header.setOnTouchListener(new View.OnTouchListener() {
                     private float lastRawX;
                     private float lastRawY;
@@ -159,9 +202,8 @@ public final class EntryPoint {
                                 lastRawX = event.getRawX();
                                 lastRawY = event.getRawY();
 
-                                lp.leftMargin = Math.max(0, lp.leftMargin + Math.round(dx));
-                                lp.topMargin = Math.max(0, lp.topMargin + Math.round(dy));
-                                panel.setLayoutParams(lp);
+                                panel.setTranslationX(Math.max(0f, panel.getTranslationX() + dx));
+                                panel.setTranslationY(Math.max(0f, panel.getTranslationY() + dy));
                                 return true;
                             case MotionEvent.ACTION_UP:
                             case MotionEvent.ACTION_CANCEL:
@@ -179,7 +221,13 @@ public final class EntryPoint {
                 panel.addView(header);
                 panel.addView(body);
 
-                root.addView(panel, lp);
+                FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                        440, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lp.gravity = Gravity.TOP | Gravity.START;
+                lp.leftMargin = 24;
+                lp.topMargin = 48;
+
+                contentGroup.addView(panel, lp);
             }
         });
     }
