@@ -30,6 +30,16 @@ public final class EntryPoint {
     private static float bubbleY = 120f;
     private static WeakReference<Activity> activeActivity = new WeakReference<>(null);
 
+    private static float progressToStretch(int progress) {
+        int clamped = Math.max(0, Math.min(100, progress));
+        return 1.0f + (clamped * 0.005f);
+    }
+
+    private static int stretchToProgress(float stretch) {
+        float clamped = Math.max(1.0f, Math.min(1.5f, stretch));
+        return Math.round(((clamped - 1.0f) / 0.005f));
+    }
+
     public static void onActivityCreate(final Activity activity) {
         if (activity == null) return;
         activeActivity = new WeakReference<>(activity);
@@ -118,8 +128,8 @@ public final class EntryPoint {
                 title.setText(String.format(Locale.US, "Растяг X: %.2fx", stretchX));
 
                 final SeekBar seekBar = new SeekBar(act);
-                seekBar.setMax(150);
-                seekBar.setProgress(Math.max(0, Math.min(150, Math.round((stretchX - 1.0f) * 100f))));
+                seekBar.setMax(100);
+                seekBar.setProgress(stretchToProgress(stretchX));
                 LinearLayout.LayoutParams seekLp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 seekLp.topMargin = 10;
@@ -201,7 +211,7 @@ public final class EntryPoint {
                 seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
                     @Override
                     public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
-                        stretchX = 1.0f + (progress / 100.0f);
+                        stretchX = progressToStretch(progress);
                         title.setText(String.format(Locale.US, "Растяг X: %.2fx", stretchX));
                         applyLayoutAndScale.run();
                     }
