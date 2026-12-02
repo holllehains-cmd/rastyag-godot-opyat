@@ -33,8 +33,22 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: |
+            platform-tools
+            platforms;android-34
+            build-tools;34.0.0
+
+      - name: Accept Android SDK licenses
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" --licenses > /dev/null || true
 
       - name: Compile Java to DEX
+        env:
+          MIN_API_INPUT: "${{ inputs.min_api }}"
+          DEX_NAME_INPUT: "${{ inputs.dex_name }}"
         run: |
           set -euo pipefail
 
@@ -42,7 +56,7 @@ jobs:
           ANDROID_JAR="$(find "$SDK_ROOT/platforms" -name "android.jar" -type f | sort -V | tail -n 1)"
           D8_BIN="$(find "$SDK_ROOT/build-tools" -name "d8" -type f | sort -V | tail -n 1)"
 
-          if [ -z "$ANDROID_JAR" ] \vert{}\vert{} [ -z "$D8_BIN" ]; then
+          if [ -z "$ANDROID_JAR" ] || [ -z "$D8_BIN" ]; then
             echo "Не найден android.jar или d8 в $SDK_ROOT"
             exit 1
           fi
@@ -59,12 +73,14 @@ jobs:
             -d build/classes \
             dex_src/com/rebase/hook/EntryPoint.java
 
+          MIN_API="${MIN_API_INPUT:-21}"
+          OUT_NAME="${DEX_NAME_INPUT:-classes2.dex}"
+
           "$D8_BIN" \
-            --min-api "${{ inputs.min_api || '21' }}" \
+            --min-api "$MIN_API" \
             --output build/dex_tmp \
             $(find build/classes -name "*.class" -type f | sort)
 
-          OUT_NAME="${{ inputs.dex_name || 'classes2.dex' }}"
           cp -f build/dex_tmp/classes.dex "build/out/${OUT_NAME}"
           ls -lh "build/out/${OUT_NAME}"
 
@@ -74,3 +90,4 @@ jobs:
           name: dex-out
           path: build/out/*.dex
           if-no-files-found: error
+          
