@@ -162,7 +162,6 @@ public final class EntryPoint {
                 final ViewGroup contentGroup = (ViewGroup) contentView;
                 final int touchSlop = ViewConfiguration.get(act).getScaledTouchSlop();
 
-                // Плавающая кнопка открытия меню
                 final Button showBtn = new Button(act);
                 showBtn.setText("Меню");
                 showBtn.setTextSize(11f);
@@ -178,7 +177,6 @@ public final class EntryPoint {
                 showBg.setStroke(2, Color.parseColor("#66FFFFFF"));
                 showBtn.setBackground(showBg);
 
-                // Основная панель
                 final LinearLayout menuPanel = new LinearLayout(act);
                 menuPanel.setOrientation(LinearLayout.VERTICAL);
                 menuPanel.setPadding(24, 16, 24, 16);
@@ -189,7 +187,6 @@ public final class EntryPoint {
                 panelBg.setStroke(2, Color.parseColor("#33FFFFFF"));
                 menuPanel.setBackground(panelBg);
 
-                // Заголовок-ручка для перетаскивания панели
                 final TextView dragHeader = new TextView(act);
                 dragHeader.setText("⋮⋮  Панель растяга");
                 dragHeader.setTextColor(Color.parseColor("#B3FFFFFF"));
@@ -214,7 +211,6 @@ public final class EntryPoint {
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 presetRowLp.topMargin = 10;
 
-                // Ползунок прозрачности
                 final TextView alphaTitle = new TextView(act);
                 alphaTitle.setTextColor(Color.parseColor("#D9FFFFFF"));
                 alphaTitle.setTextSize(11f);
@@ -230,7 +226,6 @@ public final class EntryPoint {
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 alphaSeekLp.topMargin = 6;
 
-                // Кнопки Сброс и Скрыть
                 LinearLayout actionsRow = new LinearLayout(act);
                 actionsRow.setOrientation(LinearLayout.HORIZONTAL);
                 LinearLayout.LayoutParams actionsLp = new LinearLayout.LayoutParams(
@@ -267,7 +262,6 @@ public final class EntryPoint {
                 actionsRow.addView(resetBtn, resetLp);
                 actionsRow.addView(hideBtn, hideLp);
 
-                // Мини-информация о разрешении снизу
                 final TextView infoFooter = new TextView(act);
                 infoFooter.setTextColor(Color.parseColor("#8CFFFFFF"));
                 infoFooter.setTextSize(10f);
@@ -419,7 +413,6 @@ public final class EntryPoint {
                     }
                 });
 
-                // Плавное закрытие панели -> появление кнопки
                 hideBtn.setOnClickListener(new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
@@ -431,4 +424,210 @@ public final class EntryPoint {
                         menuPanel.setPivotY(0f);
                         menuPanel.animate()
                                 .alpha(0f)
-                   
+                                .scaleX(0.88f)
+                                .scaleY(0.88f)
+                                .setDuration(170)
+                                .setInterpolator(new DecelerateInterpolator())
+                                .setListener(new AnimatorListenerAdapter() {
+                                    @Override
+                                    public void onAnimationEnd(Animator animation) {
+                                        menuPanel.animate().setListener(null);
+                                        menuPanel.setVisibility(View.GONE);
+                                        menuPanel.setScaleX(1.0f);
+                                        menuPanel.setScaleY(1.0f);
+
+                                        showBtn.animate().cancel();
+                                        showBtn.setAlpha(0f);
+                                        showBtn.setScaleX(0.85f);
+                                        showBtn.setScaleY(0.85f);
+                                        showBtn.setVisibility(View.VISIBLE);
+                                        showBtn.animate()
+                                                .alpha(overlayAlpha)
+                                                .scaleX(1.0f)
+                                                .scaleY(1.0f)
+                                                .setDuration(180)
+                                                .setInterpolator(new OvershootInterpolator(1.4f))
+                                                .start();
+                                    }
+                                })
+                                .start();
+                    }
+                });
+
+                showBtn.setOnTouchListener(new View.OnTouchListener() {
+                    private float downRawX;
+                    private float downRawY;
+                    private float lastRawX;
+                    private float lastRawY;
+                    private boolean moved = false;
+
+                    @Override
+                    public boolean onTouch(View v, MotionEvent event) {
+                        switch (event.getActionMasked()) {
+                            case MotionEvent.ACTION_DOWN:
+                                downRawX = lastRawX = event.getRawX();
+                                downRawY = lastRawY = event.getRawY();
+                                moved = false;
+                                v.animate().cancel();
+                                v.animate()
+                                        .scaleX(0.90f)
+                                        .scaleY(0.90f)
+                                        .setDuration(85)
+                                        .setInterpolator(new DecelerateInterpolator())
+                                        .start();
+                                return true;
+
+                            case MotionEvent.ACTION_MOVE: {
+                                float dx = (event.getRawX() - lastRawX) / stretchX;
+                                float dy = event.getRawY() - lastRawY;
+                                lastRawX = event.getRawX();
+                                lastRawY = event.getRawY();
+
+                                if (Math.hypot(event.getRawX() - downRawX, event.getRawY() - downRawY) > touchSlop) {
+                                    moved = true;
+                                }
+
+                                float maxX = Math.max(0f, contentGroup.getWidth() - v.getWidth());
+                                float maxY = Math.max(0f, contentGroup.getHeight() - v.getHeight());
+                                btnX = Math.max(0f, Math.min(maxX, v.getTranslationX() + dx));
+                                btnY = Math.max(0f, Math.min(maxY, v.getTranslationY() + dy));
+                                v.setTranslationX(btnX);
+                                v.setTranslationY(btnY);
+                                return true;
+                            }
+
+                            case MotionEvent.ACTION_UP:
+                                v.animate().cancel();
+                                v.animate()
+                                        .scaleX(1.0f)
+                                        .scaleY(1.0f)
+                                        .setDuration(140)
+                                        .setInterpolator(new OvershootInterpolator(1.8f))
+                                        .start();
+                                if (moved) {
+                                    savePrefs(appCtx);
+                                } else {
+                                    overlayHidden = false;
+                                    savePrefs(appCtx);
+
+                                    showBtn.animate().cancel();
+                                    showBtn.animate()
+                                            .alpha(0f)
+                                            .scaleX(0.85f)
+                                            .scaleY(0.85f)
+                                            .setDuration(140)
+                                            .setListener(new AnimatorListenerAdapter() {
+                                                @Override
+                                                public void onAnimationEnd(Animator animation) {
+                                                    showBtn.animate().setListener(null);
+                                                    showBtn.setVisibility(View.GONE);
+                                                    showBtn.setScaleX(1.0f);
+                                                    showBtn.setScaleY(1.0f);
+
+                                                    menuPanel.animate().cancel();
+                                                    menuPanel.setAlpha(0f);
+                                                    menuPanel.setScaleX(0.88f);
+                                                    menuPanel.setScaleY(0.88f);
+                                                    menuPanel.setVisibility(View.VISIBLE);
+                                                    clampPositions.run();
+                                                    menuPanel.animate()
+                                                            .alpha(overlayAlpha)
+                                                            .scaleX(1.0f)
+                                                            .scaleY(1.0f)
+                                                            .setDuration(210)
+                                                            .setInterpolator(new OvershootInterpolator(1.2f))
+                                                            .start();
+                                                }
+                                            })
+                                            .start();
+                                }
+                                return true;
+
+                            case MotionEvent.ACTION_CANCEL:
+                                v.animate().cancel();
+                                v.animate().scaleX(1.0f).scaleY(1.0f).setDuration(140).start();
+                                return true;
+
+                            default:
+                                return false;
+                        }
+                    }
+                });
+
+                dragHeader.setOnTouchListener(new View.OnTouchListener() {
+                    private float lastRawX;
+                    private float lastRawY;
+
+                    @Override
+                    public boolean onTouch(View v, MotionEvent event) {
+                        switch (event.getActionMasked()) {
+                            case MotionEvent.ACTION_DOWN:
+                                lastRawX = event.getRawX();
+                                lastRawY = event.getRawY();
+                                return true;
+
+                            case MotionEvent.ACTION_MOVE: {
+                                float dx = (event.getRawX() - lastRawX) / stretchX;
+                                float dy = event.getRawY() - lastRawY;
+                                lastRawX = event.getRawX();
+                                lastRawY = event.getRawY();
+
+                                float maxX = Math.max(0f, contentGroup.getWidth() - menuPanel.getWidth());
+                                float maxY = Math.max(0f, contentGroup.getHeight() - menuPanel.getHeight());
+                                panelX = Math.max(0f, Math.min(maxX, menuPanel.getTranslationX() + dx));
+                                panelY = Math.max(0f, Math.min(maxY, menuPanel.getTranslationY() + dy));
+                                menuPanel.setTranslationX(panelX);
+                                menuPanel.setTranslationY(panelY);
+                                return true;
+                            }
+
+                            case MotionEvent.ACTION_UP:
+                            case MotionEvent.ACTION_CANCEL:
+                                savePrefs(appCtx);
+                                return true;
+
+                            default:
+                                return false;
+                        }
+                    }
+                });
+
+                FrameLayout.LayoutParams menuLp = new FrameLayout.LayoutParams(
+                        480, ViewGroup.LayoutParams.WRAP_CONTENT);
+                menuLp.gravity = Gravity.TOP | Gravity.START;
+                contentGroup.addView(menuPanel, menuLp);
+
+                FrameLayout.LayoutParams showLp = new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                showLp.gravity = Gravity.TOP | Gravity.START;
+                contentGroup.addView(showBtn, showLp);
+
+                contentGroup.getViewTreeObserver().addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
+                    @Override
+                    public void onGlobalLayout() {
+                        clampPositions.run();
+                        updateFooterInfo.run();
+                    }
+                });
+
+                menuPanel.setAlpha(overlayAlpha);
+                showBtn.setAlpha(overlayAlpha);
+                if (overlayHidden) {
+                    menuPanel.setVisibility(View.GONE);
+                    showBtn.setVisibility(View.VISIBLE);
+                } else {
+                    showBtn.setVisibility(View.GONE);
+                    menuPanel.setVisibility(View.VISIBLE);
+                }
+
+                menuPanel.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        clampPositions.run();
+                        applyScale.run();
+                    }
+                });
+            }
+        });
+    }
+}
