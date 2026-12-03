@@ -1,15 +1,25 @@
 package com.rebase.hook;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
 import android.app.Activity;
 import android.app.Application;
+import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.DisplayMetrics;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
+import android.view.animation.DecelerateInterpolator;
+import android.view.animation.OvershootInterpolator;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -20,13 +30,85 @@ import java.util.Locale;
 
 public final class EntryPoint {
     private static final Handler UI = new Handler(Looper.getMainLooper());
+    private static final String PREFS_NAME = "pinzone_stretch_prefs";
+    private static final String KEY_STRETCH = "stretch_x";
+    private static final String KEY_ALPHA = "overlay_alpha";
+    private static final String KEY_HIDDEN = "overlay_hidden";
+    private static final String KEY_BTN_X = "btn_x";
+    private static final String KEY_BTN_Y = "btn_y";
+    private static final String KEY_PANEL_X = "panel_x";
+    private static final String KEY_PANEL_Y = "panel_y";
+    private static final float[] PRESETS = {1.00f, 1.15f, 1.25f, 1.35f};
+
     public static volatile float stretchX = 1.0f;
+    private static float overlayAlpha = 0.92f;
+    private static boolean overlayHidden = false;
+    private static float btnX = 24f;
+    private static float btnY = 120f;
+    private static float panelX = 24f;
+    private static float panelY = 120f;
     private static boolean initialized = false;
     private static WeakReference<Activity> activeActivity = new WeakReference<>(null);
+
+    private static void loadPrefs(Context ctx) {
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        stretchX = Math.max(1.0f, Math.min(2.0f, prefs.getFloat(KEY_STRETCH, 1.0f)));
+        overlayAlpha = Math.max(0.25f, Math.min(1.0f, prefs.getFloat(KEY_ALPHA, 0.92f)));
+        overlayHidden = prefs.getBoolean(KEY_HIDDEN, false);
+        btnX = Math.max(0f, prefs.getFloat(KEY_BTN_X, 24f));
+        btnY = Math.max(0f, prefs.getFloat(KEY_BTN_Y, 120f));
+        panelX = Math.max(0f, prefs.getFloat(KEY_PANEL_X, 24f));
+        panelY = Math.max(0f, prefs.getFloat(KEY_PANEL_Y, 120f));
+    }
+
+    private static void savePrefs(Context ctx) {
+        if (ctx == null) return;
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putFloat(KEY_STRETCH, stretchX)
+                .putFloat(KEY_ALPHA, overlayAlpha)
+                .putBoolean(KEY_HIDDEN, overlayHidden)
+                .putFloat(KEY_BTN_X, btnX)
+                .putFloat(KEY_BTN_Y, btnY)
+                .putFloat(KEY_PANEL_X, panelX)
+                .putFloat(KEY_PANEL_Y, panelY)
+                .apply();
+    }
+
+    private static void attachPressBounce(final View target) {
+        target.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, MotionEvent event) {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        v.animate().cancel();
+                        v.animate()
+                                .scaleX(0.90f)
+                                .scaleY(0.90f)
+                                .setDuration(85)
+                                .setInterpolator(new DecelerateInterpolator())
+                                .start();
+                        break;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        v.animate().cancel();
+                        v.animate()
+                                .scaleX(1.0f)
+                                .scaleY(1.0f)
+                                .setDuration(140)
+                                .setInterpolator(new OvershootInterpolator(1.8f))
+                                .start();
+                        break;
+                }
+                return false;
+            }
+        });
+    }
 
     public static void onActivityCreate(final Activity activity) {
         if (activity == null) return;
         activeActivity = new WeakReference<>(activity);
+        loadPrefs(activity.getApplicationContext());
 
         if (initialized) return;
         initialized = true;
@@ -65,11 +147,12 @@ public final class EntryPoint {
         UI.post(new Runnable() {
             @Override
             public void run() {
-                Activity act = activeActivity.get();
+                final Activity act = activeActivity.get();
                 if (act == null || act.isFinishing() || act.isDestroyed()) {
                     initialized = false;
                     return;
                 }
+                final Context appCtx = act.getApplicationContext();
 
                 View contentView = act.findViewById(android.R.id.content);
                 if (!(contentView instanceof ViewGroup)) {
@@ -77,16 +160,41 @@ public final class EntryPoint {
                     return;
                 }
                 final ViewGroup contentGroup = (ViewGroup) contentView;
+                final int touchSlop = ViewConfiguration.get(act).getScaledTouchSlop();
 
+                // Плавающая кнопка открытия меню
+                final Button showBtn = new Button(act);
+                showBtn.setText("Меню");
+                showBtn.setTextSize(11f);
+                showBtn.setTextColor(Color.WHITE);
+                showBtn.setAllCaps(false);
+                showBtn.setMinimumWidth(0);
+                showBtn.setMinimumHeight(0);
+                showBtn.setPadding(22, 12, 22, 12);
+
+                GradientDrawable showBg = new GradientDrawable();
+                showBg.setColor(Color.parseColor("#EE1E2430"));
+                showBg.setCornerRadius(18f);
+                showBg.setStroke(2, Color.parseColor("#66FFFFFF"));
+                showBtn.setBackground(showBg);
+
+                // Основная панель
                 final LinearLayout menuPanel = new LinearLayout(act);
                 menuPanel.setOrientation(LinearLayout.VERTICAL);
-                menuPanel.setPadding(24, 18, 24, 18);
+                menuPanel.setPadding(24, 16, 24, 16);
 
                 GradientDrawable panelBg = new GradientDrawable();
-                panelBg.setColor(Color.parseColor("#E6141820"));
-                panelBg.setCornerRadius(18f);
+                panelBg.setColor(Color.parseColor("#EE141820"));
+                panelBg.setCornerRadius(20f);
                 panelBg.setStroke(2, Color.parseColor("#33FFFFFF"));
                 menuPanel.setBackground(panelBg);
+
+                // Заголовок-ручка для перетаскивания панели
+                final TextView dragHeader = new TextView(act);
+                dragHeader.setText("⋮⋮  Панель растяга");
+                dragHeader.setTextColor(Color.parseColor("#B3FFFFFF"));
+                dragHeader.setTextSize(11f);
+                dragHeader.setPadding(0, 0, 0, 8);
 
                 final TextView title = new TextView(act);
                 title.setTextColor(Color.WHITE);
@@ -98,24 +206,90 @@ public final class EntryPoint {
                 seekBar.setProgress(Math.max(0, Math.min(100, Math.round((stretchX - 1.0f) * 100f))));
                 LinearLayout.LayoutParams seekLp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                seekLp.topMargin = 10;
+                seekLp.topMargin = 8;
+
+                LinearLayout presetRow = new LinearLayout(act);
+                presetRow.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams presetRowLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                presetRowLp.topMargin = 10;
+
+                // Ползунок прозрачности
+                final TextView alphaTitle = new TextView(act);
+                alphaTitle.setTextColor(Color.parseColor("#D9FFFFFF"));
+                alphaTitle.setTextSize(11f);
+                alphaTitle.setText(String.format(Locale.US, "Прозрачность: %d%%", Math.round(overlayAlpha * 100f)));
+                LinearLayout.LayoutParams alphaTitleLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                alphaTitleLp.topMargin = 12;
+
+                final SeekBar alphaSeekBar = new SeekBar(act);
+                alphaSeekBar.setMax(75);
+                alphaSeekBar.setProgress(Math.max(0, Math.min(75, Math.round((overlayAlpha - 0.25f) * 100f))));
+                LinearLayout.LayoutParams alphaSeekLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                alphaSeekLp.topMargin = 6;
+
+                // Кнопки Сброс и Скрыть
+                LinearLayout actionsRow = new LinearLayout(act);
+                actionsRow.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams actionsLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                actionsLp.topMargin = 12;
 
                 final Button resetBtn = new Button(act);
-                resetBtn.setText("Сброс (1.00x)");
+                resetBtn.setText("Сброс");
                 resetBtn.setTextSize(11f);
                 resetBtn.setTextColor(Color.WHITE);
                 resetBtn.setBackgroundColor(Color.parseColor("#26FFFFFF"));
                 resetBtn.setAllCaps(false);
                 resetBtn.setMinimumWidth(0);
                 resetBtn.setMinimumHeight(0);
-                resetBtn.setPadding(14, 8, 14, 8);
+                resetBtn.setPadding(10, 8, 10, 8);
+                attachPressBounce(resetBtn);
                 LinearLayout.LayoutParams resetLp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                resetLp.topMargin = 10;
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
 
-                menuPanel.addView(title);
-                menuPanel.addView(seekBar, seekLp);
-                menuPanel.addView(resetBtn, resetLp);
+                final Button hideBtn = new Button(act);
+                hideBtn.setText("Скрыть");
+                hideBtn.setTextSize(11f);
+                hideBtn.setTextColor(Color.WHITE);
+                hideBtn.setBackgroundColor(Color.parseColor("#33FF6B6B"));
+                hideBtn.setAllCaps(false);
+                hideBtn.setMinimumWidth(0);
+                hideBtn.setMinimumHeight(0);
+                hideBtn.setPadding(10, 8, 10, 8);
+                attachPressBounce(hideBtn);
+                LinearLayout.LayoutParams hideLp = new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
+                hideLp.leftMargin = 8;
+
+                actionsRow.addView(resetBtn, resetLp);
+                actionsRow.addView(hideBtn, hideLp);
+
+                // Мини-информация о разрешении снизу
+                final TextView infoFooter = new TextView(act);
+                infoFooter.setTextColor(Color.parseColor("#8CFFFFFF"));
+                infoFooter.setTextSize(10f);
+                infoFooter.setGravity(Gravity.CENTER_HORIZONTAL);
+                LinearLayout.LayoutParams infoLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                infoLp.topMargin = 10;
+
+                final Runnable updateFooterInfo = new Runnable() {
+                    @Override
+                    public void run() {
+                        DisplayMetrics dm = act.getResources().getDisplayMetrics();
+                        int w = contentGroup.getWidth() > 0 ? contentGroup.getWidth() : dm.widthPixels;
+                        int h = contentGroup.getHeight() > 0 ? contentGroup.getHeight() : dm.heightPixels;
+                        int effW = Math.round(w * stretchX);
+                        infoFooter.setText(String.format(
+                                Locale.US,
+                                "Экран: %dx%d (%ddpi) • Эфф. X: %dpx",
+                                w, h, dm.densityDpi, effW
+                        ));
+                    }
+                };
 
                 final Runnable applyScale = new Runnable() {
                     @Override
@@ -128,8 +302,74 @@ public final class EntryPoint {
                             c.setPivotY(0f);
                             c.setScaleX(stretchX);
                         }
+                        updateFooterInfo.run();
                     }
                 };
+
+                final Runnable clampPositions = new Runnable() {
+                    @Override
+                    public void run() {
+                        int cw = contentGroup.getWidth();
+                        int ch = contentGroup.getHeight();
+                        if (cw > 0 && showBtn.getWidth() > 0) {
+                            btnX = Math.max(0f, Math.min(cw - showBtn.getWidth(), btnX));
+                        }
+                        if (ch > 0 && showBtn.getHeight() > 0) {
+                            btnY = Math.max(0f, Math.min(ch - showBtn.getHeight(), btnY));
+                        }
+                        showBtn.setTranslationX(btnX);
+                        showBtn.setTranslationY(btnY);
+
+                        if (cw > 0 && menuPanel.getWidth() > 0) {
+                            panelX = Math.max(0f, Math.min(cw - menuPanel.getWidth(), panelX));
+                        }
+                        if (ch > 0 && menuPanel.getHeight() > 0) {
+                            panelY = Math.max(0f, Math.min(ch - menuPanel.getHeight(), panelY));
+                        }
+                        menuPanel.setTranslationX(panelX);
+                        menuPanel.setTranslationY(panelY);
+                    }
+                };
+
+                for (int i = 0; i < PRESETS.length; i++) {
+                    final float presetVal = PRESETS[i];
+                    Button pBtn = new Button(act);
+                    pBtn.setText(String.format(Locale.US, "%.2fx", presetVal));
+                    pBtn.setTextSize(10f);
+                    pBtn.setTextColor(Color.WHITE);
+                    pBtn.setBackgroundColor(Color.parseColor("#26FFFFFF"));
+                    pBtn.setAllCaps(false);
+                    pBtn.setMinimumWidth(0);
+                    pBtn.setMinimumHeight(0);
+                    pBtn.setPadding(6, 6, 6, 6);
+                    attachPressBounce(pBtn);
+
+                    LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
+                            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
+                    if (i > 0) {
+                        pLp.leftMargin = 6;
+                    }
+                    pBtn.setOnClickListener(new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            stretchX = presetVal;
+                            title.setText(String.format(Locale.US, "Растяг X: %.2fx", stretchX));
+                            seekBar.setProgress(Math.max(0, Math.min(100, Math.round((stretchX - 1.0f) * 100f))));
+                            applyScale.run();
+                            savePrefs(appCtx);
+                        }
+                    });
+                    presetRow.addView(pBtn, pLp);
+                }
+
+                menuPanel.addView(dragHeader);
+                menuPanel.addView(title);
+                menuPanel.addView(seekBar, seekLp);
+                menuPanel.addView(presetRow, presetRowLp);
+                menuPanel.addView(alphaTitle, alphaTitleLp);
+                menuPanel.addView(alphaSeekBar, alphaSeekLp);
+                menuPanel.addView(actionsRow, actionsLp);
+                menuPanel.addView(infoFooter, infoLp);
 
                 seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
                     @Override
@@ -137,6 +377,28 @@ public final class EntryPoint {
                         stretchX = 1.0f + (progress / 100.0f);
                         title.setText(String.format(Locale.US, "Растяг X: %.2fx", stretchX));
                         applyScale.run();
+                        savePrefs(appCtx);
+                    }
+
+                    @Override
+                    public void onStartTrackingTouch(SeekBar bar) {}
+
+                    @Override
+                    public void onStopTrackingTouch(SeekBar bar) {}
+                });
+
+                alphaSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                    @Override
+                    public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                        overlayAlpha = 0.25f + (progress / 100.0f);
+                        alphaTitle.setText(String.format(Locale.US, "Прозрачность: %d%%", Math.round(overlayAlpha * 100f)));
+                        if (menuPanel.getVisibility() == View.VISIBLE) {
+                            menuPanel.setAlpha(overlayAlpha);
+                        }
+                        if (showBtn.getVisibility() == View.VISIBLE) {
+                            showBtn.setAlpha(overlayAlpha);
+                        }
+                        savePrefs(appCtx);
                     }
 
                     @Override
@@ -149,19 +411,24 @@ public final class EntryPoint {
                 resetBtn.setOnClickListener(new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
+                        stretchX = 1.0f;
+                        title.setText("Растяг X: 1.00x");
                         seekBar.setProgress(0);
+                        applyScale.run();
+                        savePrefs(appCtx);
                     }
                 });
 
-                FrameLayout.LayoutParams menuLp = new FrameLayout.LayoutParams(
-                        440, ViewGroup.LayoutParams.WRAP_CONTENT);
-                menuLp.gravity = Gravity.TOP | Gravity.START;
-                menuLp.leftMargin = 24;
-                menuLp.topMargin = 120;
-                contentGroup.addView(menuPanel, menuLp);
+                // Плавное закрытие панели -> появление кнопки
+                hideBtn.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        overlayHidden = true;
+                        savePrefs(appCtx);
 
-                applyScale.run();
-            }
-        });
-    }
-}
+                        menuPanel.animate().cancel();
+                        menuPanel.setPivotX(menuPanel.getWidth() * 0.5f);
+                        menuPanel.setPivotY(0f);
+                        menuPanel.animate()
+                                .alpha(0f)
+                   
