@@ -33,7 +33,6 @@ public final class EntryPoint {
     private static final String PREFS_NAME = "pinzone_stretch_prefs";
     private static final String KEY_STRETCH = "stretch_x";
     private static final String KEY_ALPHA = "overlay_alpha";
-    private static final String KEY_HIDDEN = "overlay_hidden";
     private static final String KEY_BTN_X = "btn_x";
     private static final String KEY_BTN_Y = "btn_y";
     private static final String KEY_PANEL_X = "panel_x";
@@ -42,7 +41,7 @@ public final class EntryPoint {
 
     public static volatile float stretchX = 1.0f;
     private static float overlayAlpha = 0.92f;
-    private static boolean overlayHidden = false;
+    private static boolean menuOpen = false;
     private static float btnX = 24f;
     private static float btnY = 120f;
     private static float panelX = 24f;
@@ -54,11 +53,11 @@ public final class EntryPoint {
         SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         stretchX = Math.max(1.0f, Math.min(2.0f, prefs.getFloat(KEY_STRETCH, 1.0f)));
         overlayAlpha = Math.max(0.25f, Math.min(1.0f, prefs.getFloat(KEY_ALPHA, 0.92f)));
-        overlayHidden = prefs.getBoolean(KEY_HIDDEN, false);
         btnX = Math.max(0f, prefs.getFloat(KEY_BTN_X, 24f));
         btnY = Math.max(0f, prefs.getFloat(KEY_BTN_Y, 120f));
         panelX = Math.max(0f, prefs.getFloat(KEY_PANEL_X, 24f));
         panelY = Math.max(0f, prefs.getFloat(KEY_PANEL_Y, 120f));
+        menuOpen = false;
     }
 
     private static void savePrefs(Context ctx) {
@@ -67,7 +66,6 @@ public final class EntryPoint {
                 .edit()
                 .putFloat(KEY_STRETCH, stretchX)
                 .putFloat(KEY_ALPHA, overlayAlpha)
-                .putBoolean(KEY_HIDDEN, overlayHidden)
                 .putFloat(KEY_BTN_X, btnX)
                 .putFloat(KEY_BTN_Y, btnY)
                 .putFloat(KEY_PANEL_X, panelX)
@@ -161,6 +159,11 @@ public final class EntryPoint {
                 }
                 final ViewGroup contentGroup = (ViewGroup) contentView;
                 final int touchSlop = ViewConfiguration.get(act).getScaledTouchSlop();
+
+                // Отдельный слой поверх контента — не растягивается вместе с игрой
+                final FrameLayout overlayLayer = new FrameLayout(act);
+                overlayLayer.setClipChildren(false);
+                overlayLayer.setClipToPadding(false);
 
                 final Button showBtn = new Button(act);
                 showBtn.setText("Меню");
@@ -274,8 +277,8 @@ public final class EntryPoint {
                     @Override
                     public void run() {
                         DisplayMetrics dm = act.getResources().getDisplayMetrics();
-                        int w = contentGroup.getWidth() > 0 ? contentGroup.getWidth() : dm.widthPixels;
-                        int h = contentGroup.getHeight() > 0 ? contentGroup.getHeight() : dm.heightPixels;
+                        int w = overlayLayer.getWidth() > 0 ? overlayLayer.getWidth() : dm.widthPixels;
+                        int h = overlayLayer.getHeight() > 0 ? overlayLayer.getHeight() : dm.heightPixels;
                         int effW = Math.round(w * stretchX);
                         infoFooter.setText(String.format(
                                 Locale.US,
@@ -292,8 +295,12 @@ public final class EntryPoint {
                         if (cur == null || cur.isFinishing() || cur.isDestroyed()) return;
                         View c = cur.findViewById(android.R.id.content);
                         if (c != null) {
-                            c.setPivotX(0f);
-                            c.setPivotY(0f);
+                            int cw = c.getWidth();
+                            int ch = c.getHeight();
+                            if (cw > 0 && ch > 0) {
+                                c.setPivotX(cw * 0.5f);
+                                c.setPivotY(ch * 0.5f);
+                            }
                             c.setScaleX(stretchX);
                         }
                         updateFooterInfo.run();
@@ -303,22 +310,22 @@ public final class EntryPoint {
                 final Runnable clampPositions = new Runnable() {
                     @Override
                     public void run() {
-                        int cw = contentGroup.getWidth();
-                        int ch = contentGroup.getHeight();
-                        if (cw > 0 && showBtn.getWidth() > 0) {
-                            btnX = Math.max(0f, Math.min(cw - showBtn.getWidth(), btnX));
+                        int lw = overlayLayer.getWidth();
+                        int lh = overlayLayer.getHeight();
+                        if (lw > 0 && showBtn.getWidth() > 0) {
+                            btnX = Math.max(0f, Math.min(lw - showBtn.getWidth(), btnX));
                         }
-                        if (ch > 0 && showBtn.getHeight() > 0) {
-                            btnY = Math.max(0f, Math.min(ch - showBtn.getHeight(), btnY));
+                        if (lh > 0 && showBtn.getHeight() > 0) {
+                            btnY = Math.max(0f, Math.min(lh - showBtn.getHeight(), btnY));
                         }
                         showBtn.setTranslationX(btnX);
                         showBtn.setTranslationY(btnY);
 
-                        if (cw > 0 && menuPanel.getWidth() > 0) {
-                            panelX = Math.max(0f, Math.min(cw - menuPanel.getWidth(), panelX));
+                        if (lw > 0 && menuPanel.getWidth() > 0) {
+                            panelX = Math.max(0f, Math.min(lw - menuPanel.getWidth(), panelX));
                         }
-                        if (ch > 0 && menuPanel.getHeight() > 0) {
-                            panelY = Math.max(0f, Math.min(ch - menuPanel.getHeight(), panelY));
+                        if (lh > 0 && menuPanel.getHeight() > 0) {
+                            panelY = Math.max(0f, Math.min(lh - menuPanel.getHeight(), panelY));
                         }
                         menuPanel.setTranslationX(panelX);
                         menuPanel.setTranslationY(panelY);
@@ -416,8 +423,7 @@ public final class EntryPoint {
                 hideBtn.setOnClickListener(new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
-                        overlayHidden = true;
-                        savePrefs(appCtx);
+                        menuOpen = false;
 
                         menuPanel.animate().cancel();
                         menuPanel.setPivotX(menuPanel.getWidth() * 0.5f);
@@ -478,7 +484,7 @@ public final class EntryPoint {
                                 return true;
 
                             case MotionEvent.ACTION_MOVE: {
-                                float dx = (event.getRawX() - lastRawX) / stretchX;
+                                float dx = event.getRawX() - lastRawX;
                                 float dy = event.getRawY() - lastRawY;
                                 lastRawX = event.getRawX();
                                 lastRawY = event.getRawY();
@@ -487,8 +493,8 @@ public final class EntryPoint {
                                     moved = true;
                                 }
 
-                                float maxX = Math.max(0f, contentGroup.getWidth() - v.getWidth());
-                                float maxY = Math.max(0f, contentGroup.getHeight() - v.getHeight());
+                                float maxX = Math.max(0f, overlayLayer.getWidth() - v.getWidth());
+                                float maxY = Math.max(0f, overlayLayer.getHeight() - v.getHeight());
                                 btnX = Math.max(0f, Math.min(maxX, v.getTranslationX() + dx));
                                 btnY = Math.max(0f, Math.min(maxY, v.getTranslationY() + dy));
                                 v.setTranslationX(btnX);
@@ -507,8 +513,7 @@ public final class EntryPoint {
                                 if (moved) {
                                     savePrefs(appCtx);
                                 } else {
-                                    overlayHidden = false;
-                                    savePrefs(appCtx);
+                                    menuOpen = true;
 
                                     showBtn.animate().cancel();
                                     showBtn.animate()
@@ -567,13 +572,13 @@ public final class EntryPoint {
                                 return true;
 
                             case MotionEvent.ACTION_MOVE: {
-                                float dx = (event.getRawX() - lastRawX) / stretchX;
+                                float dx = event.getRawX() - lastRawX;
                                 float dy = event.getRawY() - lastRawY;
                                 lastRawX = event.getRawX();
                                 lastRawY = event.getRawY();
 
-                                float maxX = Math.max(0f, contentGroup.getWidth() - menuPanel.getWidth());
-                                float maxY = Math.max(0f, contentGroup.getHeight() - menuPanel.getHeight());
+                                float maxX = Math.max(0f, overlayLayer.getWidth() - menuPanel.getWidth());
+                                float maxY = Math.max(0f, overlayLayer.getHeight() - menuPanel.getHeight());
                                 panelX = Math.max(0f, Math.min(maxX, menuPanel.getTranslationX() + dx));
                                 panelY = Math.max(0f, Math.min(maxY, menuPanel.getTranslationY() + dy));
                                 menuPanel.setTranslationX(panelX);
@@ -593,16 +598,21 @@ public final class EntryPoint {
                 });
 
                 FrameLayout.LayoutParams menuLp = new FrameLayout.LayoutParams(
-                        480, ViewGroup.LayoutParams.WRAP_CONTENT);
+                        520, ViewGroup.LayoutParams.WRAP_CONTENT);
                 menuLp.gravity = Gravity.TOP | Gravity.START;
-                contentGroup.addView(menuPanel, menuLp);
+                overlayLayer.addView(menuPanel, menuLp);
 
                 FrameLayout.LayoutParams showLp = new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 showLp.gravity = Gravity.TOP | Gravity.START;
-                contentGroup.addView(showBtn, showLp);
+                overlayLayer.addView(showBtn, showLp);
 
-                contentGroup.getViewTreeObserver().addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
+                ViewGroup rootDecor = (ViewGroup) act.getWindow().getDecorView();
+                FrameLayout.LayoutParams layerLp = new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+                rootDecor.addView(overlayLayer, layerLp);
+
+                overlayLayer.getViewTreeObserver().addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
                     @Override
                     public void onGlobalLayout() {
                         clampPositions.run();
@@ -612,15 +622,10 @@ public final class EntryPoint {
 
                 menuPanel.setAlpha(overlayAlpha);
                 showBtn.setAlpha(overlayAlpha);
-                if (overlayHidden) {
-                    menuPanel.setVisibility(View.GONE);
-                    showBtn.setVisibility(View.VISIBLE);
-                } else {
-                    showBtn.setVisibility(View.GONE);
-                    menuPanel.setVisibility(View.VISIBLE);
-                }
+                menuPanel.setVisibility(View.GONE);
+                showBtn.setVisibility(View.VISIBLE);
 
-                menuPanel.post(new Runnable() {
+                overlayLayer.post(new Runnable() {
                     @Override
                     public void run() {
                         clampPositions.run();
